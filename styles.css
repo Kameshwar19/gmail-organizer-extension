@@ -1,0 +1,165 @@
+/* =========================================
+   Design System & Tokens
+   ========================================= */
+:root {
+    /* Common */
+    --bar-height: 60px;
+    --header-offset: 64px;
+    --sidebar-width: 256px;
+    /* Standard Gmail Sidebar */
+
+    /* Light Mode Defaults */
+    --bg-app: #f4f6f9;
+    --bg-bar: rgba(255, 255, 255, 0.95);
+    --text-primary: #202124;
+    --text-secondary: #5f6368;
+    --border-subtle: #e0e0e0;
+
+    /* Category Colors */
+    --color-competition: #7c3aed;
+    /* Violet */
+    --color-academic: #059669;
+    /* Emerald */
+    --color-internship: #d97706;
+    /* Amber */
+    --color-admin: #475569;
+    /* Slate */
+    --color-others: #52525b;
+    /* Zinc */
+    --color-hackathon: #000000;
+    /* Black */
+    --color-sender: #111827;
+    /* Dark Grey */
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg-bar: rgba(32, 33, 36, 0.95);
+        --text-primary: #e8eaed;
+        --text-secondary: #9aa0a6;
+        --border-subtle: #3c4043;
+        --color-sender: #e5e7eb;
+    }
+}
+
+#student-organizer-bar {
+    /* Placed before the toolbar, so it sits naturally in the flow */
+    position: relative;
+    top: 0;
+    width: auto;
+    margin: 8px 16px 0px 16px;
+    /* Top margin, side margins */
+
+    height: 56px;
+    padding: 0 16px;
+    box-sizing: border-box;
+
+    background: #202124;
+    border-radius: 12px;
+
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+
+    border: none;
+    z-index: 100;
+    /* Standard z-index */
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* Centered content */
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    /* Lifted shadow */
+    transition: all 0.2s ease;
+}
+
+/* Chips */
+.so-category-chip {
+    padding: 6px 14px;
+    border-radius: 18px;
+    font-family: 'Google Sans', 'Roboto', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    background: transparent;
+    color: #e8eaed;
+    /* Light text for dark bar */
+    border: 1px solid transparent;
+    /* No border usually */
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    white-space: nowrap;
+}
+
+.so-category-chip:hover {
+    background: rgba(255, 255, 255, 0.1);
+    /* Subtle white overlay */
+    transform: none;
+}
+
+.so-category-chip.active {
+    background: white;
+    /* White active background */
+    color: #202124;
+    /* Dark text */
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+/* Reset specific colors since we are using unified white-active style 
+   OR keep them if user wants colored active states. 
+   The image showed 'Competitions' as White BG with maybe colored text? 
+   Let's standardise to White BG for active to match the clean look in screenshot 
+   but use the category color for the TEXT or BORDER if needed. 
+   For now, simple White Active is safest match to image 1. */
+
+/* Specific Category Actives */
+.so-category-chip[data-category="principal"].active {
+    color: #d32f2f;
+}
+
+.so-category-chip[data-category="devpost"].active {
+    color: #003e54;
+}
+
+.so-category-chip[data-category="unstop"].active {
+    color: #1c4980;
+}
+
+.so-category-chip[data-category="competitions"].active {
+    color: #7c3aed;
+}
+
+.so-category-chip[data-category="academics"].active {
+    color: #059669;
+}
+
+.so-category-chip[data-category="internships"].active {
+    color: #d97706;
+}
+
+.so-category-chip[data-category="general"].active {
+    color: #757575;
+}
+
+.so-category-chip[data-category="hackathon"].active {
+    color: #000000;
+}
+
+/* Keep dynamic style simple */
+.so-category-chip.so-dynamic {
+    border: 1px dashed #5f6368;
+}
+
+/* Animation */
+.so-hidden-row {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    height: 0 !important;
+    position: absolute !important;
+}
