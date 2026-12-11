@@ -1,4 +1,4 @@
-# Student Email Organizer - Chrome Extension
+# Email Organizer for CIT - Students - Chrome Extension
 
 A clean, powerful Chrome extension that organizes your student Gmail inbox into smart categories.
 
