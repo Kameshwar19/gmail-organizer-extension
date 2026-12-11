@@ -79,7 +79,23 @@
 }
 
 /* Chips */
+.so-active-indicator {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translate3d(0, -50%, 0);
+    height: 31px;
+    border-radius: 18px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+    z-index: 0;
+    pointer-events: none;
+    transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), width 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+}
+
 .so-category-chip {
+    position: relative;
+    z-index: 1;
     padding: 6px 14px;
     border-radius: 18px;
     font-family: 'Google Sans', 'Roboto', sans-serif;
@@ -91,35 +107,30 @@
     /* Light text for dark bar */
     border: 1px solid transparent;
     /* No border usually */
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: color 0.25s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s ease;
     white-space: nowrap;
 }
 
-.so-category-chip:hover {
+.so-category-chip:hover:not(.active) {
     background: rgba(255, 255, 255, 0.1);
     /* Subtle white overlay */
     transform: none;
 }
 
 .so-category-chip.active {
-    background: white;
-    /* White active background */
+    background: transparent;
     color: #202124;
     /* Dark text */
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
-
-/* Reset specific colors since we are using unified white-active style 
-   OR keep them if user wants colored active states. 
-   The image showed 'Competitions' as White BG with maybe colored text? 
-   Let's standardise to White BG for active to match the clean look in screenshot 
-   but use the category color for the TEXT or BORDER if needed. 
-   For now, simple White Active is safest match to image 1. */
 
 /* Specific Category Actives */
 .so-category-chip[data-category="principal"].active {
     color: #d32f2f;
+}
+
+.so-category-chip[data-category="urgent"].active {
+    color: #e11d48;
 }
 
 .so-category-chip[data-category="devpost"].active {

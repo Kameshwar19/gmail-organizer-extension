@@ -40,12 +40,25 @@ const CATEGORIES = {
         keywords: [], // Strict: Sender only
         senders: ['principal@citchennai.net', 'officecox@citchennai.net'],
         color: '#d32f2f' // Red for importance
+    },
+    urgent: {
+        keywords: [
+            'days left', 'day left', 'hours left', 'hour left',
+            'minutes left', 'minute left', 'days remaining', 'day remaining',
+            'hours remaining', 'hour remaining', 'deadline', 'last date',
+            'due date', 'ends in', 'expires in', 'closing soon',
+            'final day', 'final hours', 'last day'
+        ],
+        senders: [],
+        color: '#e11d48'
     }
 };
 
 let currentCategory = 'all';
 let baseViewHash = '#inbox';
-let activeSearchBaseHash = '';
+let activeSearchQuery = '';
+let lastIndicatorRect = null;
+let isSortingUrgent = false;
 
 function getCleanBaseHash(hash) {
     const h = (hash || '#inbox').split('?')[0];
@@ -120,10 +133,52 @@ function buildSearchHash(catId, viewHash) {
     return `#search/${encodeURIComponent(fullQuery)}`;
 }
 
+function normalizeSearchQuery(hash) {
+    if (!hash || !hash.startsWith('#search/')) return '';
+    const withoutPrefix = hash.slice('#search/'.length).split('?')[0];
+    const queryPart = withoutPrefix.split('/')[0];
+    try {
+        return decodeURIComponent(queryPart.replace(/\+/g, ' ')).trim();
+    } catch {
+        return queryPart.trim();
+    }
+}
+
 function isMatchingActiveSearch(hash) {
-    if (!activeSearchBaseHash) return false;
-    const h = hash || '';
-    return h === activeSearchBaseHash || h.startsWith(`${activeSearchBaseHash}/`);
+    if (!activeSearchQuery) return false;
+    return normalizeSearchQuery(hash) === activeSearchQuery;
+}
+
+function updateActiveIndicator(immediate = false) {
+    const bar = document.getElementById('student-organizer-bar');
+    if (!bar) return;
+
+    const indicator = bar.querySelector('.so-active-indicator');
+    const activeChip = bar.querySelector(`.so-category-chip[data-category="${currentCategory}"]`);
+    if (!indicator || !activeChip) return;
+
+    const targetLeft = activeChip.offsetLeft;
+    const targetWidth = activeChip.offsetWidth;
+    const targetHeight = activeChip.offsetHeight;
+    if (!targetWidth) return;
+
+    if (immediate) {
+        const prevTransition = indicator.style.transition;
+        indicator.style.transition = 'none';
+        indicator.style.width = `${targetWidth}px`;
+        indicator.style.height = `${targetHeight}px`;
+        indicator.style.transform = `translate3d(${targetLeft}px, -50%, 0)`;
+        indicator.style.opacity = '1';
+        indicator.getBoundingClientRect();
+        indicator.style.transition = prevTransition;
+    } else {
+        indicator.style.width = `${targetWidth}px`;
+        indicator.style.height = `${targetHeight}px`;
+        indicator.style.transform = `translate3d(${targetLeft}px, -50%, 0)`;
+        indicator.style.opacity = '1';
+    }
+
+    lastIndicatorRect = { left: targetLeft, width: targetWidth, height: targetHeight };
 }
 
 function syncActiveChip() {
@@ -131,12 +186,83 @@ function syncActiveChip() {
     chips.forEach(chip => {
         chip.classList.toggle('active', chip.dataset.category === currentCategory);
     });
+    updateActiveIndicator(false);
+}
+
+function extractTimeLeftMinutes(text) {
+    if (!text) return Number.POSITIVE_INFINITY;
+    const t = text.toLowerCase();
+    const candidates = [];
+
+    const unitRules = [
+        { regex: /(\d+)\s*(?:min|mins|minute|minutes)\s*(?:left|remaining)/g, mult: 1 },
+        { regex: /(\d+)\s*(?:hr|hrs|hour|hours)\s*(?:left|remaining)/g, mult: 60 },
+        { regex: /(\d+)\s*(?:day|days)\s*(?:left|remaining)/g, mult: 1440 },
+        { regex: /(\d+)\s*(?:wk|wks|week|weeks)\s*(?:left|remaining)/g, mult: 10080 },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:min|mins|minute|minutes)/g, mult: 1 },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:hr|hrs|hour|hours)/g, mult: 60 },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:day|days)/g, mult: 1440 },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:wk|wks|week|weeks)/g, mult: 10080 }
+    ];
+
+    for (const rule of unitRules) {
+        let match;
+        while ((match = rule.regex.exec(t)) !== null) {
+            const val = parseInt(match[1], 10);
+            if (!Number.isNaN(val)) candidates.push(val * rule.mult);
+        }
+    }
+
+    if (/(?:final\s*hours?|last\s*few\s*hours?|closing\s*soon)/.test(t)) candidates.push(120);
+    if (/(?:last\s*day|final\s*day|due\s*today|ends\s*today|expires\s*today)/.test(t)) candidates.push(720);
+    if (/(?:due\s*tomorrow|ends\s*tomorrow|expires\s*tomorrow)/.test(t)) candidates.push(1440);
+
+    return candidates.length > 0 ? Math.min(...candidates) : Number.POSITIVE_INFINITY;
+}
+
+function sortUrgentRows() {
+    if (currentCategory !== 'urgent' || isSortingUrgent) return;
+
+    const tbodies = new Set();
+    document.querySelectorAll('tr.zA, tr[role="row"]').forEach(row => {
+        if (row.querySelector('span.bog') && row.parentElement && row.parentElement.tagName === 'TBODY') {
+            tbodies.add(row.parentElement);
+        }
+    });
+
+    if (tbodies.size === 0) return;
+
+    isSortingUrgent = true;
+    try {
+        tbodies.forEach(tbody => {
+            const rows = Array.from(tbody.children).filter(el => el.tagName === 'TR');
+            if (rows.length < 2) return;
+
+            const scored = rows.map((row, index) => ({
+                row,
+                index,
+                minutes: extractTimeLeftMinutes(row.innerText)
+            }));
+
+            const sorted = [...scored].sort((a, b) => {
+                if (a.minutes !== b.minutes) return a.minutes - b.minutes;
+                return a.index - b.index;
+            });
+
+            const alreadySorted = scored.every((item, idx) => item.row === sorted[idx].row);
+            if (alreadySorted) return;
+
+            sorted.forEach(item => tbody.appendChild(item.row));
+        });
+    } finally {
+        isSortingUrgent = false;
+    }
 }
 
 function applyFilter(categoryId) {
     if (categoryId === 'all') {
         currentCategory = 'all';
-        activeSearchBaseHash = '';
+        activeSearchQuery = '';
         syncActiveChip();
 
         if ((window.location.hash || '').startsWith('#search/')) {
@@ -150,12 +276,20 @@ function applyFilter(categoryId) {
     }
 
     currentCategory = categoryId;
-    const targetHash = buildSearchHash(categoryId, baseViewHash);
-    activeSearchBaseHash = targetHash;
+    const scope = getViewScopePrefix(baseViewHash);
+    const catQuery = buildCategoryQuery(categoryId);
+    const fullQuery = scope ? `${scope} ${catQuery}` : catQuery;
+    const targetHash = `#search/${encodeURIComponent(fullQuery)}`;
+
+    activeSearchQuery = fullQuery.trim();
     syncActiveChip();
 
     if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
+    }
+
+    if (categoryId === 'urgent') {
+        setTimeout(sortUrgentRows, 400);
     }
 }
 
@@ -163,12 +297,15 @@ function handleHashChange() {
     const currentHash = window.location.hash || '#inbox';
     if (isMatchingActiveSearch(currentHash)) {
         syncActiveChip();
+        if (currentCategory === 'urgent') {
+            setTimeout(sortUrgentRows, 300);
+        }
         return;
     }
 
-    if (currentCategory !== 'all' || activeSearchBaseHash) {
+    if (currentCategory !== 'all' || activeSearchQuery) {
         currentCategory = 'all';
-        activeSearchBaseHash = '';
+        activeSearchQuery = '';
         syncActiveChip();
     }
 
@@ -188,9 +325,21 @@ function init() {
 function renderChips(bar) {
     bar.innerHTML = '';
 
+    const indicator = document.createElement('div');
+    indicator.className = 'so-active-indicator';
+    if (lastIndicatorRect) {
+        indicator.style.width = `${lastIndicatorRect.width}px`;
+        indicator.style.height = `${lastIndicatorRect.height}px`;
+        indicator.style.transform = `translate3d(${lastIndicatorRect.left}px, -50%, 0)`;
+    } else {
+        indicator.style.opacity = '0';
+    }
+    bar.appendChild(indicator);
+
     const staticCats = [
         { id: 'all', label: 'All', color: '#666' },
         { id: 'principal', label: 'Principal 🎓' },
+        { id: 'urgent', label: 'Urgent ⏰' },
         { id: 'devpost', label: 'Devpost 🚀' },
         { id: 'unstop', label: 'Unstop 🎯' },
         { id: 'hackathon', label: 'Hackathon 👨‍💻' },
@@ -209,16 +358,15 @@ function renderChips(bar) {
 
         chip.onclick = function (e) {
             e.preventDefault();
-            const chips = document.querySelectorAll('.so-category-chip');
-            for (let c of chips) c.classList.remove('active');
-            this.classList.add('active');
-
             applyFilter(cat.id);
         };
 
         bar.appendChild(chip);
     });
 
+    requestAnimationFrame(() => {
+        updateActiveIndicator(!lastIndicatorRect);
+    });
 }
 
 function injectTopBar() {
@@ -254,6 +402,9 @@ const observer = new MutationObserver(() => {
     if (!document.getElementById('student-organizer-bar')) {
         injectTopBar();
     }
+    if (currentCategory === 'urgent' && !isSortingUrgent) {
+        sortUrgentRows();
+    }
 });
 
 observer.observe(document.body, {
@@ -264,6 +415,7 @@ observer.observe(document.body, {
 // Keep interval as a low-frequency backup
 setInterval(() => {
     if (!document.getElementById('student-organizer-bar')) injectTopBar();
+    if (currentCategory === 'urgent' && !isSortingUrgent) sortUrgentRows();
 }, 2000);
 
 init();
