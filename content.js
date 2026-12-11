@@ -189,60 +189,130 @@ function syncActiveChip() {
     updateActiveIndicator(false);
 }
 
-function extractTimeLeftMinutes(text) {
-    if (!text) return Number.POSITIVE_INFINITY;
+function extractTimeLeft(text) {
+    if (!text) return { minutes: Number.POSITIVE_INFINITY, label: '' };
     const t = text.toLowerCase();
     const candidates = [];
 
+    const addCandidate = (minutes, label) => {
+        if (!Number.isNaN(minutes) && minutes >= 0) {
+            candidates.push({ minutes, label });
+        }
+    };
+
+    const formatLabel = (val, unit) => `${val}${unit} left`;
+
     const unitRules = [
-        { regex: /(\d+)\s*(?:min|mins|minute|minutes)\s*(?:left|remaining)/g, mult: 1 },
-        { regex: /(\d+)\s*(?:hr|hrs|hour|hours)\s*(?:left|remaining)/g, mult: 60 },
-        { regex: /(\d+)\s*(?:day|days)\s*(?:left|remaining)/g, mult: 1440 },
-        { regex: /(\d+)\s*(?:wk|wks|week|weeks)\s*(?:left|remaining)/g, mult: 10080 },
-        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:min|mins|minute|minutes)/g, mult: 1 },
-        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:hr|hrs|hour|hours)/g, mult: 60 },
-        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:day|days)/g, mult: 1440 },
-        { regex: /(?:ends|ending|expires|expiring|due|closes|closing)\s*(?:in)?\s*(\d+)\s*(?:wk|wks|week|weeks)/g, mult: 10080 }
+        { regex: /(\d+)\s*(?:m|min|mins|minute|minutes)\s*(?:left|remaining|to go|more)\b/g, mult: 1, unit: 'm' },
+        { regex: /(\d+)\s*(?:h|hr|hrs|hour|hours)\s*(?:left|remaining|to go|more)\b/g, mult: 60, unit: 'h' },
+        { regex: /(\d+)\s*(?:d|day|days)\s*(?:left|remaining|to go|more)\b/g, mult: 1440, unit: 'd' },
+        { regex: /(\d+)\s*(?:w|wk|wks|week|weeks)\s*(?:left|remaining|to go|more)\b/g, mult: 10080, unit: 'w' },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing|only|just)\s*(?:in|:)?\s*(\d+)\s*(?:m|min|mins|minute|minutes)\b/g, mult: 1, unit: 'm' },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing|only|just)\s*(?:in|:)?\s*(\d+)\s*(?:h|hr|hrs|hour|hours)\b/g, mult: 60, unit: 'h' },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing|only|just)\s*(?:in|:)?\s*(\d+)\s*(?:d|day|days)\b/g, mult: 1440, unit: 'd' },
+        { regex: /(?:ends|ending|expires|expiring|due|closes|closing|only|just)\s*(?:in|:)?\s*(\d+)\s*(?:w|wk|wks|week|weeks)\b/g, mult: 10080, unit: 'w' }
     ];
 
     for (const rule of unitRules) {
         let match;
         while ((match = rule.regex.exec(t)) !== null) {
             const val = parseInt(match[1], 10);
-            if (!Number.isNaN(val)) candidates.push(val * rule.mult);
+            addCandidate(val * rule.mult, formatLabel(val, rule.unit));
         }
     }
 
-    if (/(?:final\s*hours?|last\s*few\s*hours?|closing\s*soon)/.test(t)) candidates.push(120);
-    if (/(?:last\s*day|final\s*day|due\s*today|ends\s*today|expires\s*today)/.test(t)) candidates.push(720);
-    if (/(?:due\s*tomorrow|ends\s*tomorrow|expires\s*tomorrow)/.test(t)) candidates.push(1440);
+    if (/(?:final\s*hours?|last\s*few\s*hours?|closing\s*soon)/.test(t)) addCandidate(120, 'Soon');
+    if (/(?:last\s*day|final\s*day|due\s*today|ends\s*today|expires\s*today)/.test(t)) addCandidate(720, 'Today');
+    if (/(?:due\s*tomorrow|ends\s*tomorrow|expires\s*tomorrow)/.test(t)) addCandidate(1440, '1d left');
 
-    return candidates.length > 0 ? Math.min(...candidates) : Number.POSITIVE_INFINITY;
+    // Parse explicit deadline dates like "deadline: Dec 15" or "due 15 Dec"
+    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const now = new Date();
+    const dateRegex1 = /(?:deadline|due|last\s*date|closes|closing|ends|by)\s*(?:on|date|:)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?/gi;
+    const dateRegex2 = /(?:deadline|due|last\s*date|closes|closing|ends|by)\s*(?:on|date|:)?\s*(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:,?\s*(\d{4}))?/gi;
+
+    let dm;
+    while ((dm = dateRegex1.exec(t)) !== null) {
+        const m = months[dm[1].slice(0, 3)];
+        const d = parseInt(dm[2], 10);
+        const y = dm[3] ? parseInt(dm[3], 10) : now.getFullYear();
+        const target = new Date(y, m, d, 23, 59, 59);
+        const diffMins = Math.round((target.getTime() - now.getTime()) / 60000);
+        if (diffMins >= 0 && diffMins <= 365 * 1440) {
+            const days = Math.max(1, Math.ceil(diffMins / 1440));
+            addCandidate(diffMins, `${days}d left`);
+        }
+    }
+    while ((dm = dateRegex2.exec(t)) !== null) {
+        const d = parseInt(dm[1], 10);
+        const m = months[dm[2].slice(0, 3)];
+        const y = dm[3] ? parseInt(dm[3], 10) : now.getFullYear();
+        const target = new Date(y, m, d, 23, 59, 59);
+        const diffMins = Math.round((target.getTime() - now.getTime()) / 60000);
+        if (diffMins >= 0 && diffMins <= 365 * 1440) {
+            const days = Math.max(1, Math.ceil(diffMins / 1440));
+            addCandidate(diffMins, `${days}d left`);
+        }
+    }
+
+    if (candidates.length === 0) return { minutes: Number.POSITIVE_INFINITY, label: '' };
+    candidates.sort((a, b) => a.minutes - b.minutes);
+    return candidates[0];
+}
+
+function clearUrgentBadges() {
+    document.querySelectorAll('.so-urgent-badge').forEach(el => el.remove());
+}
+
+function applyUrgentBadge(row, label) {
+    const existing = row.querySelector('.so-urgent-badge');
+    if (!label) {
+        if (existing) existing.remove();
+        return;
+    }
+    if (existing) {
+        if (existing.textContent !== `⏰ ${label}`) {
+            existing.textContent = `⏰ ${label}`;
+        }
+        return;
+    }
+    const target = row.querySelector('span.bog') || row.querySelector('[role="link"]') || row.querySelector('td:nth-child(5), td:nth-child(6)');
+    if (!target || !target.parentElement) return;
+
+    const badge = document.createElement('span');
+    badge.className = 'so-urgent-badge';
+    badge.textContent = `⏰ ${label}`;
+    target.parentElement.insertBefore(badge, target);
 }
 
 function sortUrgentRows() {
     if (currentCategory !== 'urgent' || isSortingUrgent) return;
 
-    const tbodies = new Set();
-    document.querySelectorAll('tr.zA, tr[role="row"]').forEach(row => {
-        if (row.querySelector('span.bog') && row.parentElement && row.parentElement.tagName === 'TBODY') {
-            tbodies.add(row.parentElement);
+    const containers = new Set();
+    const scopeRoot = document.querySelector('div[role="main"]') || document;
+    scopeRoot.querySelectorAll('tr.zA, tr[role="row"], div[role="row"]').forEach(row => {
+        if (row.parentElement && (row.parentElement.tagName === 'TBODY' || row.getAttribute('role') === 'row')) {
+            containers.add(row.parentElement);
         }
     });
 
-    if (tbodies.size === 0) return;
+    if (containers.size === 0) return;
 
     isSortingUrgent = true;
     try {
-        tbodies.forEach(tbody => {
-            const rows = Array.from(tbody.children).filter(el => el.tagName === 'TR');
-            if (rows.length < 2) return;
+        containers.forEach(container => {
+            const rows = Array.from(container.children).filter(el =>
+                el.matches('tr.zA, tr[role="row"], div[role="row"]')
+            );
+            if (rows.length === 0) return;
 
-            const scored = rows.map((row, index) => ({
-                row,
-                index,
-                minutes: extractTimeLeftMinutes(row.innerText)
-            }));
+            const scored = rows.map((row, index) => {
+                const parsed = extractTimeLeft(row.innerText);
+                applyUrgentBadge(row, parsed.label);
+                return { row, index, minutes: parsed.minutes };
+            });
+
+            if (rows.length < 2) return;
 
             const sorted = [...scored].sort((a, b) => {
                 if (a.minutes !== b.minutes) return a.minutes - b.minutes;
@@ -252,7 +322,7 @@ function sortUrgentRows() {
             const alreadySorted = scored.every((item, idx) => item.row === sorted[idx].row);
             if (alreadySorted) return;
 
-            sorted.forEach(item => tbody.appendChild(item.row));
+            sorted.forEach(item => container.appendChild(item.row));
         });
     } finally {
         isSortingUrgent = false;
@@ -263,12 +333,17 @@ function applyFilter(categoryId) {
     if (categoryId === 'all') {
         currentCategory = 'all';
         activeSearchQuery = '';
+        clearUrgentBadges();
         syncActiveChip();
 
         if ((window.location.hash || '').startsWith('#search/')) {
             window.location.hash = baseViewHash || '#inbox';
         }
         return;
+    }
+
+    if (categoryId !== 'urgent') {
+        clearUrgentBadges();
     }
 
     if (!isMatchingActiveSearch(window.location.hash)) {
@@ -306,6 +381,7 @@ function handleHashChange() {
     if (currentCategory !== 'all' || activeSearchQuery) {
         currentCategory = 'all';
         activeSearchQuery = '';
+        clearUrgentBadges();
         syncActiveChip();
     }
 
