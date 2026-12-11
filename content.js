@@ -59,6 +59,7 @@ let baseViewHash = '#inbox';
 let activeSearchQuery = '';
 let lastIndicatorRect = null;
 let isSortingUrgent = false;
+let maskTimer = null;
 
 function getCleanBaseHash(hash) {
     const h = (hash || '#inbox').split('?')[0];
@@ -345,15 +346,39 @@ function maskSearchBox() {
     }
 }
 
+function maskAddressBar() {
+    if (currentCategory === 'all' || !activeSearchQuery) return;
+    const currentHash = window.location.hash || '';
+    if (currentHash.startsWith('#search/') && isMatchingActiveSearch(currentHash)) {
+        const cleanUrl = `${window.location.pathname}${window.location.search}${baseViewHash || '#inbox'}`;
+        window.history.replaceState(null, '', cleanUrl);
+    }
+}
+
+function scheduleAddressBarMask() {
+    if (maskTimer) clearTimeout(maskTimer);
+    maskTimer = setTimeout(maskAddressBar, 1200);
+}
+
 function applyFilter(categoryId) {
+    if (maskTimer) {
+        clearTimeout(maskTimer);
+        maskTimer = null;
+    }
+
     if (categoryId === 'all') {
+        const wasFiltered = currentCategory !== 'all' || Boolean(activeSearchQuery);
         currentCategory = 'all';
         activeSearchQuery = '';
         clearUrgentBadges();
         syncActiveChip();
 
+        const target = baseViewHash || '#inbox';
         if ((window.location.hash || '').startsWith('#search/')) {
-            window.location.hash = baseViewHash || '#inbox';
+            window.location.hash = target;
+        } else if (wasFiltered) {
+            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#_so_reset`);
+            window.location.hash = target;
         }
         return;
     }
@@ -381,6 +406,7 @@ function applyFilter(categoryId) {
 
     setTimeout(maskSearchBox, 200);
     setTimeout(maskSearchBox, 600);
+    scheduleAddressBarMask();
     if (categoryId === 'urgent') {
         setTimeout(sortUrgentRows, 400);
     }
@@ -388,10 +414,12 @@ function applyFilter(categoryId) {
 
 function handleHashChange() {
     const currentHash = window.location.hash || '#inbox';
+    if (currentHash === '#_so_reset') return;
 
     if (isMatchingActiveSearch(currentHash)) {
         syncActiveChip();
         setTimeout(maskSearchBox, 200);
+        scheduleAddressBarMask();
         if (currentCategory === 'urgent') {
             setTimeout(sortUrgentRows, 300);
         }
@@ -399,6 +427,10 @@ function handleHashChange() {
     }
 
     if (currentCategory !== 'all' || activeSearchQuery) {
+        if (maskTimer) {
+            clearTimeout(maskTimer);
+            maskTimer = null;
+        }
         currentCategory = 'all';
         activeSearchQuery = '';
         clearUrgentBadges();
