@@ -26,7 +26,9 @@ A clean, powerful Chrome extension that organizes your student Gmail inbox into 
 ### Method 2: Install from ZIP (For Users)
 1.  Download the `gmail-organizer.zip` file from the [Releases] section (if available).
 2.  Unzip the file.
-3.  Follow the steps above to `Load unpacked` the unzipped folder.
+3.  Enable **Developer Mode** (top right toggle).
+4.  Click **Load unpacked**.
+5.  Select the folder containing this project.
 
 ## 🛠️ Configuration
 The categories are defined in `content.js`. You can verify active filtering by checking the version label in the extension bar (e.g., `v14.9`).
