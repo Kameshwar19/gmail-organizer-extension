@@ -60,6 +60,7 @@ let activeSearchQuery = '';
 let lastIndicatorRect = null;
 let isSortingUrgent = false;
 let maskTimer = null;
+let lastFilterChangeAt = 0;
 
 function getCleanBaseHash(hash) {
     const h = (hash || '#inbox').split('?')[0];
@@ -139,15 +140,42 @@ function normalizeSearchQuery(hash) {
     const withoutPrefix = hash.slice('#search/'.length).split('?')[0];
     const queryPart = withoutPrefix.split('/')[0];
     try {
-        return decodeURIComponent(queryPart.replace(/\+/g, ' ')).trim();
+        return decodeURIComponent(queryPart.replace(/\+/g, ' ')).replace(/\s+/g, ' ').trim();
     } catch {
-        return queryPart.trim();
+        return queryPart.replace(/\s+/g, ' ').trim();
     }
 }
 
 function isMatchingActiveSearch(hash) {
     if (!activeSearchQuery) return false;
     return normalizeSearchQuery(hash) === activeSearchQuery;
+}
+
+function restoreCategoryFromHash(hash) {
+    if (!hash || !hash.startsWith('#search/')) return false;
+    const normalized = normalizeSearchQuery(hash);
+    if (!normalized) return false;
+
+    for (const catId of Object.keys(CATEGORIES)) {
+        const catQuery = buildCategoryQuery(catId).replace(/\s+/g, ' ').trim();
+        if (normalized === catQuery || normalized.endsWith(` ${catQuery}`)) {
+            const prefix = normalized === catQuery ? '' : normalized.slice(0, normalized.length - catQuery.length).trim();
+            if (prefix === 'in:inbox' || prefix === '') baseViewHash = '#inbox';
+            else if (prefix === 'in:sent') baseViewHash = '#sent';
+            else if (prefix === 'is:starred') baseViewHash = '#starred';
+            else if (prefix === 'in:drafts') baseViewHash = '#drafts';
+            else if (prefix === 'is:important') baseViewHash = '#imp';
+            else if (prefix === 'in:trash') baseViewHash = '#trash';
+            else if (prefix === 'in:spam') baseViewHash = '#spam';
+            else if (prefix.startsWith('category:')) baseViewHash = `#category/${prefix.slice('category:'.length)}`;
+
+            currentCategory = catId;
+            activeSearchQuery = normalized;
+            lastFilterChangeAt = Date.now() - 1500;
+            return true;
+        }
+    }
+    return false;
 }
 
 function updateActiveIndicator(immediate = false) {
@@ -159,6 +187,7 @@ function updateActiveIndicator(immediate = false) {
     if (!indicator || !activeChip) return;
 
     const targetLeft = activeChip.offsetLeft;
+    const targetTop = activeChip.offsetTop;
     const targetWidth = activeChip.offsetWidth;
     const targetHeight = activeChip.offsetHeight;
     if (!targetWidth) return;
@@ -168,18 +197,18 @@ function updateActiveIndicator(immediate = false) {
         indicator.style.transition = 'none';
         indicator.style.width = `${targetWidth}px`;
         indicator.style.height = `${targetHeight}px`;
-        indicator.style.transform = `translate3d(${targetLeft}px, -50%, 0)`;
+        indicator.style.transform = `translate3d(${targetLeft}px, ${targetTop}px, 0)`;
         indicator.style.opacity = '1';
         indicator.getBoundingClientRect();
         indicator.style.transition = prevTransition;
     } else {
         indicator.style.width = `${targetWidth}px`;
         indicator.style.height = `${targetHeight}px`;
-        indicator.style.transform = `translate3d(${targetLeft}px, -50%, 0)`;
+        indicator.style.transform = `translate3d(${targetLeft}px, ${targetTop}px, 0)`;
         indicator.style.opacity = '1';
     }
 
-    lastIndicatorRect = { left: targetLeft, width: targetWidth, height: targetHeight };
+    lastIndicatorRect = { left: targetLeft, top: targetTop, width: targetWidth, height: targetHeight };
 }
 
 function syncActiveChip() {
@@ -330,24 +359,35 @@ function sortUrgentRows() {
     }
 }
 
-function getSearchInput() {
-    return document.querySelector('form[role="search"] input[name="q"], input[name="q"][aria-label*="Search"]');
+function getSearchInputs() {
+    return document.querySelectorAll('form[role="search"] input[name="q"], input[name="q"][aria-label*="Search"], input[aria-label="Search mail"]');
 }
 
 function maskSearchBox() {
     if (currentCategory === 'all' || !activeSearchQuery) return;
 
-    const searchInput = getSearchInput();
-    if (searchInput && document.activeElement !== searchInput && searchInput.value) {
-        const val = searchInput.value.trim();
-        if (val === activeSearchQuery || val.includes(' OR ') || val.startsWith('in:') || val.startsWith('-(')) {
-            searchInput.value = '';
+    getSearchInputs().forEach(searchInput => {
+        if (document.activeElement !== searchInput && searchInput.value) {
+            const val = searchInput.value.replace(/\s+/g, ' ').trim();
+            if (
+                val === activeSearchQuery ||
+                val.includes(' OR ') ||
+                val.startsWith('in:') ||
+                val.startsWith('is:') ||
+                val.startsWith('category:') ||
+                val.startsWith('label:') ||
+                val.startsWith('-(')
+            ) {
+                searchInput.value = '';
+            }
         }
-    }
+    });
 }
 
 function maskAddressBar() {
     if (currentCategory === 'all' || !activeSearchQuery) return;
+    if (Date.now() - lastFilterChangeAt < 1200) return;
+
     const currentHash = window.location.hash || '';
     if (currentHash.startsWith('#search/') && isMatchingActiveSearch(currentHash)) {
         const cleanUrl = `${window.location.pathname}${window.location.search}${baseViewHash || '#inbox'}`;
@@ -357,7 +397,10 @@ function maskAddressBar() {
 
 function scheduleAddressBarMask() {
     if (maskTimer) clearTimeout(maskTimer);
-    maskTimer = setTimeout(maskAddressBar, 1200);
+    maskTimer = setTimeout(() => {
+        maskAddressBar();
+        maskSearchBox();
+    }, 1250);
 }
 
 function applyFilter(categoryId) {
@@ -370,6 +413,7 @@ function applyFilter(categoryId) {
         const wasFiltered = currentCategory !== 'all' || Boolean(activeSearchQuery);
         currentCategory = 'all';
         activeSearchQuery = '';
+        lastFilterChangeAt = Date.now();
         clearUrgentBadges();
         syncActiveChip();
 
@@ -387,28 +431,31 @@ function applyFilter(categoryId) {
         clearUrgentBadges();
     }
 
-    if (!isMatchingActiveSearch(window.location.hash)) {
+    if (!isMatchingActiveSearch(window.location.hash) && !window.location.hash.startsWith('#search/')) {
         baseViewHash = getCleanBaseHash(window.location.hash);
     }
 
     currentCategory = categoryId;
+    lastFilterChangeAt = Date.now();
     const scope = getViewScopePrefix(baseViewHash);
     const catQuery = buildCategoryQuery(categoryId);
     const fullQuery = scope ? `${scope} ${catQuery}` : catQuery;
     const targetHash = `#search/${encodeURIComponent(fullQuery)}`;
 
-    activeSearchQuery = fullQuery.trim();
+    activeSearchQuery = fullQuery.replace(/\s+/g, ' ').trim();
     syncActiveChip();
 
     if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
     }
 
-    setTimeout(maskSearchBox, 200);
-    setTimeout(maskSearchBox, 600);
+    setTimeout(maskSearchBox, 100);
+    setTimeout(maskSearchBox, 350);
+    setTimeout(maskSearchBox, 750);
     scheduleAddressBarMask();
     if (categoryId === 'urgent') {
         setTimeout(sortUrgentRows, 400);
+        setTimeout(sortUrgentRows, 1000);
     }
 }
 
@@ -418,7 +465,17 @@ function handleHashChange() {
 
     if (isMatchingActiveSearch(currentHash)) {
         syncActiveChip();
-        setTimeout(maskSearchBox, 200);
+        setTimeout(maskSearchBox, 150);
+        scheduleAddressBarMask();
+        if (currentCategory === 'urgent') {
+            setTimeout(sortUrgentRows, 300);
+        }
+        return;
+    }
+
+    if (restoreCategoryFromHash(currentHash)) {
+        syncActiveChip();
+        setTimeout(maskSearchBox, 150);
         scheduleAddressBarMask();
         if (currentCategory === 'urgent') {
             setTimeout(sortUrgentRows, 300);
@@ -443,14 +500,32 @@ function handleHashChange() {
 }
 
 function init() {
-    if (!window.location.hash.startsWith('#search/')) {
+    if (window.location.hash.startsWith('#search/')) {
+        restoreCategoryFromHash(window.location.hash);
+    } else {
         baseViewHash = getCleanBaseHash(window.location.hash);
     }
     injectTopBar();
+    if (currentCategory !== 'all') {
+        setTimeout(maskSearchBox, 150);
+        setTimeout(maskSearchBox, 600);
+        setTimeout(maskAddressBar, 1250);
+        if (currentCategory === 'urgent') {
+            setTimeout(sortUrgentRows, 400);
+        }
+    }
     window.addEventListener('hashchange', handleHashChange);
+    window.addEventListener('resize', () => updateActiveIndicator(true));
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => updateActiveIndicator(true));
+    }
     document.addEventListener('click', (e) => {
         const navLink = e.target.closest && e.target.closest('div[role="navigation"] a[href*="#"]');
         if (navLink && currentCategory !== 'all') {
+            if (maskTimer) {
+                clearTimeout(maskTimer);
+                maskTimer = null;
+            }
             currentCategory = 'all';
             activeSearchQuery = '';
             clearUrgentBadges();
@@ -467,7 +542,7 @@ function renderChips(bar) {
     if (lastIndicatorRect) {
         indicator.style.width = `${lastIndicatorRect.width}px`;
         indicator.style.height = `${lastIndicatorRect.height}px`;
-        indicator.style.transform = `translate3d(${lastIndicatorRect.left}px, -50%, 0)`;
+        indicator.style.transform = `translate3d(${lastIndicatorRect.left}px, ${lastIndicatorRect.top || 0}px, 0)`;
     } else {
         indicator.style.opacity = '0';
     }
@@ -503,7 +578,15 @@ function renderChips(bar) {
 
     requestAnimationFrame(() => {
         updateActiveIndicator(!lastIndicatorRect);
+        setTimeout(() => updateActiveIndicator(true), 150);
     });
+}
+
+function attachBarResizeObserver(bar) {
+    if (typeof ResizeObserver === 'undefined' || bar.dataset.soObserved) return;
+    bar.dataset.soObserved = '1';
+    const ro = new ResizeObserver(() => updateActiveIndicator(true));
+    ro.observe(bar);
 }
 
 function injectTopBar() {
@@ -517,6 +600,7 @@ function injectTopBar() {
     const toolbar = document.querySelector('div[gh="tm"]');
     if (toolbar && toolbar.parentNode) {
         toolbar.parentNode.insertBefore(bar, toolbar);
+        attachBarResizeObserver(bar);
         return;
     }
 
@@ -524,6 +608,7 @@ function injectTopBar() {
     const mainWrapper = document.querySelector('.aeF');
     if (mainWrapper) {
         mainWrapper.insertBefore(bar, mainWrapper.firstChild);
+        attachBarResizeObserver(bar);
         return;
     }
 
@@ -531,6 +616,7 @@ function injectTopBar() {
     const mainDetails = document.querySelector('.AO');
     if (mainDetails) {
         mainDetails.insertBefore(bar, mainDetails.firstChild);
+        attachBarResizeObserver(bar);
     }
 }
 
@@ -555,8 +641,11 @@ observer.observe(document.body, {
 // Keep interval as a low-frequency backup
 setInterval(() => {
     if (!document.getElementById('student-organizer-bar')) injectTopBar();
-    if (currentCategory !== 'all') maskSearchBox();
+    if (currentCategory !== 'all') {
+        maskSearchBox();
+        maskAddressBar();
+    }
     if (currentCategory === 'urgent' && !isSortingUrgent) sortUrgentRows();
-}, 2000);
+}, 500);
 
 init();

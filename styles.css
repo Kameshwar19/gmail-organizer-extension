@@ -82,8 +82,8 @@
 .so-active-indicator {
     position: absolute;
     left: 0;
-    top: 50%;
-    transform: translate3d(0, -50%, 0);
+    top: 0;
+    transform: translate3d(0, 0, 0);
     height: 31px;
     border-radius: 18px;
     background: #ffffff;
