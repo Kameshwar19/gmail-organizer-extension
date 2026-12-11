@@ -329,15 +329,43 @@ function sortUrgentRows() {
     }
 }
 
+function getSearchInput() {
+    return document.querySelector('form[role="search"] input[name="q"], input[name="q"][aria-label*="Search"]');
+}
+
+function maskUrlAndSearchBox() {
+    if (currentCategory === 'all' || !activeSearchQuery) return;
+
+    const currentHash = window.location.hash || '';
+    if (currentHash.startsWith('#search/') && isMatchingActiveSearch(currentHash)) {
+        const cleanUrl = `${window.location.pathname}${window.location.search}${baseViewHash || '#inbox'}`;
+        window.history.replaceState(null, '', cleanUrl);
+    }
+
+    const searchInput = getSearchInput();
+    if (searchInput && document.activeElement !== searchInput && searchInput.value) {
+        const val = searchInput.value.trim();
+        if (val === activeSearchQuery || val.includes(' OR ') || val.startsWith('in:') || val.startsWith('-(')) {
+            searchInput.value = '';
+        }
+    }
+}
+
 function applyFilter(categoryId) {
     if (categoryId === 'all') {
+        const wasFiltered = currentCategory !== 'all' || Boolean(activeSearchQuery);
         currentCategory = 'all';
         activeSearchQuery = '';
         clearUrgentBadges();
         syncActiveChip();
 
+        const target = baseViewHash || '#inbox';
         if ((window.location.hash || '').startsWith('#search/')) {
-            window.location.hash = baseViewHash || '#inbox';
+            window.location.hash = target;
+        } else if (wasFiltered) {
+            // URL was masked to baseViewHash; bounce via replaceState so hashchange fires cleanly
+            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#_so_reset`);
+            window.location.hash = target;
         }
         return;
     }
@@ -363,6 +391,8 @@ function applyFilter(categoryId) {
         window.location.hash = targetHash;
     }
 
+    setTimeout(maskUrlAndSearchBox, 150);
+    setTimeout(maskUrlAndSearchBox, 500);
     if (categoryId === 'urgent') {
         setTimeout(sortUrgentRows, 400);
     }
@@ -370,8 +400,11 @@ function applyFilter(categoryId) {
 
 function handleHashChange() {
     const currentHash = window.location.hash || '#inbox';
+    if (currentHash === '#_so_reset') return;
+
     if (isMatchingActiveSearch(currentHash)) {
         syncActiveChip();
+        setTimeout(maskUrlAndSearchBox, 150);
         if (currentCategory === 'urgent') {
             setTimeout(sortUrgentRows, 300);
         }
@@ -396,6 +429,15 @@ function init() {
     }
     injectTopBar();
     window.addEventListener('hashchange', handleHashChange);
+    document.addEventListener('click', (e) => {
+        const navLink = e.target.closest && e.target.closest('div[role="navigation"] a[href*="#"]');
+        if (navLink && currentCategory !== 'all') {
+            currentCategory = 'all';
+            activeSearchQuery = '';
+            clearUrgentBadges();
+            syncActiveChip();
+        }
+    }, true);
 }
 
 function renderChips(bar) {
@@ -478,6 +520,9 @@ const observer = new MutationObserver(() => {
     if (!document.getElementById('student-organizer-bar')) {
         injectTopBar();
     }
+    if (currentCategory !== 'all') {
+        maskUrlAndSearchBox();
+    }
     if (currentCategory === 'urgent' && !isSortingUrgent) {
         sortUrgentRows();
     }
@@ -491,6 +536,7 @@ observer.observe(document.body, {
 // Keep interval as a low-frequency backup
 setInterval(() => {
     if (!document.getElementById('student-organizer-bar')) injectTopBar();
+    if (currentCategory !== 'all') maskUrlAndSearchBox();
     if (currentCategory === 'urgent' && !isSortingUrgent) sortUrgentRows();
 }, 2000);
 
