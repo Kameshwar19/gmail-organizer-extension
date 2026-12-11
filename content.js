@@ -44,93 +44,145 @@ const CATEGORIES = {
 };
 
 let currentCategory = 'all';
+let baseViewHash = '#inbox';
+let activeSearchBaseHash = '';
 
-function init() {
-    injectTopBar();
-    // Aggressive scanning for dynamic loading
-    setInterval(scanAndTagRows, 1000);
+function getCleanBaseHash(hash) {
+    const h = (hash || '#inbox').split('?')[0];
+    if (h.startsWith('#search/')) return '#inbox';
+    // Strip pagination (/p2) or thread IDs so returning to "All" lands on the folder list
+    const parts = h.split('/');
+    if (parts[0] === '#category' || parts[0] === '#label') {
+        return parts.slice(0, 2).join('/');
+    }
+    return parts[0] || '#inbox';
 }
 
-function scanAndTagRows() {
-    // Find all potential row candidates
-    const rows = [];
-    const subjects = document.querySelectorAll('span.bog');
-    subjects.forEach(subj => {
-        const row = subj.closest('tr');
-        if (row) rows.push(row);
+function getViewScopePrefix(hash) {
+    const clean = getCleanBaseHash(hash);
+    if (clean === '#all') return '';
+    if (clean === '#inbox' || clean === '#category/primary') return 'in:inbox';
+    if (clean === '#starred') return 'is:starred';
+    if (clean === '#sent') return 'in:sent';
+    if (clean === '#drafts') return 'in:drafts';
+    if (clean === '#imp') return 'is:important';
+    if (clean === '#snoozed') return 'in:snoozed';
+    if (clean === '#scheduled') return 'in:scheduled';
+    if (clean === '#trash') return 'in:trash';
+    if (clean === '#spam') return 'in:spam';
+    if (clean.startsWith('#category/')) {
+        const cat = clean.slice('#category/'.length);
+        return `category:${cat}`;
+    }
+    if (clean.startsWith('#label/')) {
+        const label = decodeURIComponent(clean.slice('#label/'.length));
+        return `label:"${label}"`;
+    }
+    return 'in:inbox';
+}
+
+function formatSearchTerm(term) {
+    return /\s/.test(term) ? `"${term}"` : term;
+}
+
+function getCategoryTerms(catId) {
+    const config = CATEGORIES[catId];
+    if (!config) return [];
+
+    const terms = new Set();
+    (config.keywords || []).forEach(kw => terms.add(formatSearchTerm(kw)));
+    (config.senders || []).forEach(sender => {
+        if (!config.keywords || !config.keywords.includes(sender)) {
+            terms.add(`from:${formatSearchTerm(sender)}`);
+        }
     });
-    const divRows = document.querySelectorAll('div[role="row"]');
-    divRows.forEach(r => rows.push(r));
+    return [...terms];
+}
 
-    const uniqueRows = [...new Set(rows)];
+function buildCategoryQuery(catId) {
+    if (catId === 'general') {
+        const excluded = new Set();
+        Object.keys(CATEGORIES).forEach(id => {
+            if (id === 'general') return;
+            getCategoryTerms(id).forEach(t => excluded.add(t));
+        });
+        return `-(${[...excluded].join(' OR ')})`;
+    }
 
-    uniqueRows.forEach(row => {
-        // Skip if already tagged (optional optimization, but reliable to re-tag for correctness)
-        // row.dataset.soProcessed = "true";
+    const terms = getCategoryTerms(catId);
+    return `(${terms.join(' OR ')})`;
+}
 
-        const subjSpan = row.querySelector('span.bog');
-        const subjectText = subjSpan ? subjSpan.innerText.toLowerCase() : row.innerText.toLowerCase();
+function buildSearchHash(catId, viewHash) {
+    const scope = getViewScopePrefix(viewHash);
+    const catQuery = buildCategoryQuery(catId);
+    const fullQuery = scope ? `${scope} ${catQuery}` : catQuery;
+    return `#search/${encodeURIComponent(fullQuery)}`;
+}
 
-        // Sender Extraction
-        let senderText = '';
-        const emailAttrNode = row.querySelector('[email]');
-        if (emailAttrNode) {
-            senderText = emailAttrNode.getAttribute('email').toLowerCase();
-        } else {
-            // Fallback for some views
-            senderText = row.innerText.split('\n')[0].toLowerCase();
-        }
+function isMatchingActiveSearch(hash) {
+    if (!activeSearchBaseHash) return false;
+    const h = hash || '';
+    return h === activeSearchBaseHash || h.startsWith(`${activeSearchBaseHash}/`);
+}
 
-        let categoryAssigned = null;
-
-        // 1. Check Specific Categories (Order matters)
-        for (const [catId, config] of Object.entries(CATEGORIES)) {
-            if (catId === 'general') continue; // Skip general, it's catch-all
-
-            const keywordMatch = config.keywords.some(keyword => subjectText.includes(keyword) || row.innerText.toLowerCase().includes(keyword));
-            const senderMatch = config.senders ? config.senders.some(sender => senderText.includes(sender)) : false;
-
-            if (keywordMatch || senderMatch) {
-                categoryAssigned = catId;
-                break; // STRICT SINGLE CATEGORY: Stop at first match
-            }
-        }
-
-        // 2. Fallback to General if nothing else matched
-        if (!categoryAssigned) {
-            categoryAssigned = 'general';
-        }
-
-        row.dataset.soCategory = categoryAssigned;
+function syncActiveChip() {
+    const chips = document.querySelectorAll('.so-category-chip');
+    chips.forEach(chip => {
+        chip.classList.toggle('active', chip.dataset.category === currentCategory);
     });
-
-    applyFilter(currentCategory);
 }
 
 function applyFilter(categoryId) {
+    if (categoryId === 'all') {
+        currentCategory = 'all';
+        activeSearchBaseHash = '';
+        syncActiveChip();
+
+        if ((window.location.hash || '').startsWith('#search/')) {
+            window.location.hash = baseViewHash || '#inbox';
+        }
+        return;
+    }
+
+    if (!isMatchingActiveSearch(window.location.hash)) {
+        baseViewHash = getCleanBaseHash(window.location.hash);
+    }
+
     currentCategory = categoryId;
-    const rows = document.querySelectorAll('tr[role="row"], div[role="row"], tr.zA');
+    const targetHash = buildSearchHash(categoryId, baseViewHash);
+    activeSearchBaseHash = targetHash;
+    syncActiveChip();
 
-    rows.forEach(row => {
-        // Safe check for rows that might not be emails (like headers) is hard, 
-        // effectively we trust the dataset we put there.
-        if (!row.dataset.soCategory) return;
+    if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+    }
+}
 
-        let match = false;
-        if (categoryId === 'all') {
-            match = true;
-        } else {
-            if (row.dataset.soCategory === categoryId) match = true;
-        }
+function handleHashChange() {
+    const currentHash = window.location.hash || '#inbox';
+    if (isMatchingActiveSearch(currentHash)) {
+        syncActiveChip();
+        return;
+    }
 
-        if (match) {
-            row.style.removeProperty('display');
-            row.classList.remove('so-hidden-row');
-        } else {
-            row.style.setProperty('display', 'none', 'important');
-            row.classList.add('so-hidden-row');
-        }
-    });
+    if (currentCategory !== 'all' || activeSearchBaseHash) {
+        currentCategory = 'all';
+        activeSearchBaseHash = '';
+        syncActiveChip();
+    }
+
+    if (!currentHash.startsWith('#search/')) {
+        baseViewHash = getCleanBaseHash(currentHash);
+    }
+}
+
+function init() {
+    if (!window.location.hash.startsWith('#search/')) {
+        baseViewHash = getCleanBaseHash(window.location.hash);
+    }
+    injectTopBar();
+    window.addEventListener('hashchange', handleHashChange);
 }
 
 function renderChips(bar) {
@@ -202,8 +254,6 @@ const observer = new MutationObserver(() => {
     if (!document.getElementById('student-organizer-bar')) {
         injectTopBar();
     }
-    // Also re-scan rows if DOM changed significantly
-    scanAndTagRows();
 });
 
 observer.observe(document.body, {
@@ -214,7 +264,6 @@ observer.observe(document.body, {
 // Keep interval as a low-frequency backup
 setInterval(() => {
     if (!document.getElementById('student-organizer-bar')) injectTopBar();
-    scanAndTagRows();
 }, 2000);
 
 init();
